@@ -1,0 +1,15 @@
+# Минимизируем контекст сборки: в образ нужны только go.mod, cmd/, internal/.
+.git/
+output/
+stockpile-sim
+*.test
+*.out
+*.prof
+docs/
+*.md
+.gitignore
+Makefile
+Containerfile
+.containerignore
+.claude/
+CLAUDE.md
