@@ -1,0 +1,16 @@
+# Сборка
+/stockpile-sim
+/output/
+
+# Go
+*.test
+*.out
+*.prof
+
+# Конфиг AI-инструментов — strict: репозиторий должен оставаться NDA-portable,
+# правила грузятся из ~/.claude/, а не из репозитория (см. dev-rules/variants/strict.md)
+/CLAUDE.md
+/.claude/
+/.cursor/
+/.aider*
+/.github/copilot-instructions.md
