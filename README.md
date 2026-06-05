@@ -2,7 +2,7 @@
 
 Симулятор формирования усреднительного склада (УС) золоторудного месторождения.
 
-Реализует три алгоритма построения блочной модели и сравнивает их по коэффициенту усреднения η.
+Реализует четыре алгоритма построения блочной модели и сравнивает их по коэффициенту усреднения η.
 
 ## Контекст
 
@@ -18,6 +18,7 @@
 | **Nearest Neighbour** | Каждый блок получает grade ближайшего рейса |
 | **IDW (p=2)** | Обратно-взвешенная интерполяция по всем рейсам |
 | **Block Averaging** | Взвешенное среднее рейсов, попавших внутрь блока |
+| **Gaussian Kernel (RBF)** | Гауссово сглаживание: вес `exp(−d²/2σ²)`, полоса σ ≈ ячейка |
 
 ## Метрика
 
@@ -47,7 +48,7 @@ stockpile-sim/
 ├── cmd/stockpile/       # CLI entrypoint
 ├── internal/
 │   ├── generator/       # генерация синтетических рейсов
-│   ├── model/           # блочная модель (Nearest, IDW, Block Avg)
+│   ├── model/           # блочная модель (Nearest, IDW, Block Avg, Gaussian)
 │   └── stats/           # статистика, коэффициент усреднения
 └── output/              # CSV-выгрузки
 ```
@@ -96,9 +97,19 @@ gitGraph
    merge feat/cli
    branch release/1.0
    checkout release/1.0
-   commit id: "chore(release)"
+   commit id: "release 1.0"
    checkout main
    merge release/1.0 tag: "v1.0.0"
+   checkout dev
+   branch feat/gaussian
+   commit id: "feat(gaussian)"
+   checkout dev
+   merge feat/gaussian
+   branch release/1.1
+   checkout release/1.1
+   commit id: "release 1.1"
+   checkout main
+   merge release/1.1 tag: "v1.1.0"
 ```
 
 | Тип ветки | Назначение | В `main`? |
