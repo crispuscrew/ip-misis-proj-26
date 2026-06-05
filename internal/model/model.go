@@ -29,6 +29,7 @@ type BlockModel struct {
 //	"nearest"  - Nearest Neighbour
 //	"idw"      - Inverse Distance Weighting (p=2)
 //	"block"    - Block Averaging (weighted mean within cell)
+//	"gaussian" - Gaussian Kernel Smoothing (RBF, bandwidth ≈ one cell)
 func Build(trips []generator.Trip, fieldW, fieldH float64, nx, ny int, method string) BlockModel {
 	cellW := fieldW / float64(nx)
 	cellH := fieldH / float64(ny)
@@ -54,6 +55,8 @@ func Build(trips []generator.Trip, fieldW, fieldH float64, nx, ny int, method st
 		bm.buildIDW(trips, 2.0)
 	case "block":
 		bm.buildBlock(trips)
+	case "gaussian":
+		bm.buildGaussian(trips, (cellW+cellH)/2)
 	}
 
 	return bm
@@ -129,6 +132,34 @@ func (bm *BlockModel) buildBlock(trips []generator.Trip) {
 	}
 
 	// Cells with no data get 0 (unsampled)
+}
+
+// Gaussian Kernel Smoothing (RBF): each cell is a Gaussian-weighted mean of
+// all trips, weight = exp(-d^2 / (2*sigma^2)). The bandwidth sigma sets how
+// strongly the stockpile is smoothed — wider sigma blends more trips together.
+// Unlike IDW the weight stays bounded near sample points, so the field is
+// smooth everywhere, which is exactly the averaging a real stockpile performs.
+func (bm *BlockModel) buildGaussian(trips []generator.Trip, sigma float64) {
+	twoSigma2 := 2 * sigma * sigma
+	for j := 0; j < bm.NY; j++ {
+		for i := 0; i < bm.NX; i++ {
+			cx := bm.Cells[j][i].CX
+			cy := bm.Cells[j][i].CY
+
+			var sumW, sumWG, sumWWt float64
+			for _, t := range trips {
+				d := dist(cx, cy, t.X, t.Y)
+				w := math.Exp(-(d * d) / twoSigma2)
+				sumW += w
+				sumWG += w * t.AuGrade
+				sumWWt += w * t.Weight
+			}
+			if sumW > 0 {
+				bm.Cells[j][i].AuGrade = sumWG / sumW
+				bm.Cells[j][i].Weight = sumWWt / sumW
+			}
+		}
+	}
 }
 
 // MeanGrade returns the tonnage-weighted mean Au grade across the whole model

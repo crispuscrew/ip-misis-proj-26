@@ -60,3 +60,14 @@ func TestCompareEtaMatchesRatio(t *testing.T) {
 		t.Errorf("AveragingCoeff = %v, want > 1 (stockpile should average)", r.AveragingCoeff)
 	}
 }
+
+// The Gaussian kernel is a smoother, so it must average the stockpile (η > 1)
+// on the default spatially-correlated data set.
+func TestGaussianAverages(t *testing.T) {
+	trips := generator.Generate(generator.DefaultConfig())
+	bm := model.Build(trips, 100, 60, 10, 6, "gaussian")
+	r := Compare(trips, bm)
+	if r.AveragingCoeff <= 1 {
+		t.Errorf("gaussian AveragingCoeff = %v, want > 1", r.AveragingCoeff)
+	}
+}
