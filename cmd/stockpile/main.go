@@ -66,11 +66,12 @@ func cmdRun() {
 	fmt.Printf("  CV:          %.4f  (%.1f%%)\n", inStats.CV, inStats.CV*100)
 	fmt.Printf("  Диапазон:    %.3f – %.3f г/т\n\n", inStats.Min, inStats.Max)
 
-	methods := []string{"nearest", "idw", "block"}
+	methods := []string{"nearest", "idw", "block", "gaussian"}
 	methodNames := map[string]string{
-		"nearest": "Nearest Neighbour",
-		"idw":     "IDW (p=2)        ",
-		"block":   "Block Averaging  ",
+		"nearest":  "Nearest Neighbour",
+		"idw":      "IDW (p=2)        ",
+		"block":    "Block Averaging  ",
+		"gaussian": "Gaussian Kernel  ",
 	}
 
 	fmt.Printf("%s--- Сравнение алгоритмов интерполяции ---%s\n\n", colorYellow, colorReset)
@@ -127,7 +128,7 @@ func cmdExport() {
 	fmt.Printf("%s✓%s Рейсы экспортированы: %s\n", colorGreen, colorReset, tripsPath)
 
 	// Export block models
-	methods := []string{"nearest", "idw", "block"}
+	methods := []string{"nearest", "idw", "block", "gaussian"}
 	for _, m := range methods {
 		bm := model.Build(trips, cfg.FieldW, cfg.FieldH, 10, 6, m)
 		path := outDir + "/blockmodel_" + m + ".csv"
