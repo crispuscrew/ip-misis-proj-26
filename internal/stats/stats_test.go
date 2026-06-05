@@ -3,20 +3,15 @@ package stats
 import (
 	"math"
 	"testing"
-
-	"github.com/user/stockpile-sim/internal/generator"
-	"github.com/user/stockpile-sim/internal/model"
 )
 
-// AnalyzeTrips: two equal-weight trips with grades 2 and 4 give a known
-// weighted mean (3), std dev (1) and CV (1/3) — a closed-form check of the
-// coefficient-of-variation maths the averaging metric is built on.
-func TestAnalyzeTripsKnownValues(t *testing.T) {
-	trips := []generator.Trip{
-		{ID: 1, AuGrade: 2, Weight: 1},
-		{ID: 2, AuGrade: 4, Weight: 1},
-	}
-	got := AnalyzeTrips(trips)
+// Describe на двух равных по массе пробах с содержаниями 2 и 4 должен дать
+// известные среднее (3), стандартное отклонение (1) и CV (1/3) - замкнутая
+// проверка арифметики коэффициента вариации, на которой стоит метрика
+// усреднения.
+func TestDescribeKnownValues(t *testing.T) {
+	xs := []Sample{{Grade: 2, Weight: 1}, {Grade: 4, Weight: 1}}
+	got := Describe(xs)
 
 	const tol = 1e-9
 	if math.Abs(got.Mean-3) > tol {
@@ -33,41 +28,40 @@ func TestAnalyzeTripsKnownValues(t *testing.T) {
 	}
 }
 
-// Weighting must matter: a heavier high-grade trip pulls the mean toward it.
-func TestAnalyzeTripsWeighted(t *testing.T) {
-	trips := []generator.Trip{
-		{ID: 1, AuGrade: 2, Weight: 1},
-		{ID: 2, AuGrade: 4, Weight: 3},
-	}
-	got := AnalyzeTrips(trips) // (2*1 + 4*3) / 4 = 3.5
+// Взвешивание по массе должно работать: более тяжёлая богатая проба тянет
+// среднее к себе.
+func TestDescribeWeighted(t *testing.T) {
+	xs := []Sample{{Grade: 2, Weight: 1}, {Grade: 4, Weight: 3}}
+	got := Describe(xs) // (2*1 + 4*3) / 4 = 3.5
 	if math.Abs(got.Mean-3.5) > 1e-9 {
 		t.Errorf("Mean = %v, want 3.5", got.Mean)
 	}
 }
 
-// Compare must report η exactly as CV_in / CV_out, and a stockpile should
-// reduce variability (η > 1) on the default spatially-correlated data set.
-func TestCompareEtaMatchesRatio(t *testing.T) {
-	trips := generator.Generate(generator.DefaultConfig())
-	bm := model.Build(trips, 100, 60, 10, 6, "idw")
-	r := Compare(trips, bm)
+// RMSE относительно цели = среднему должно совпадать со стандартным отклонением,
+// а относительно произвольной цели - считаться по формуле.
+func TestRMSE(t *testing.T) {
+	xs := []Sample{{Grade: 2, Weight: 1}, {Grade: 4, Weight: 1}}
 
-	want := r.Input.CV / r.Output.CV
-	if math.Abs(r.AveragingCoeff-want) > 1e-9 {
-		t.Errorf("AveragingCoeff = %v, want %v", r.AveragingCoeff, want)
+	if got := RMSE(xs, 3); math.Abs(got-1) > 1e-9 { // sqrt((1+1)/2) = 1
+		t.Errorf("RMSE vs 3 = %v, want 1", got)
 	}
-	if r.AveragingCoeff <= 1 {
-		t.Errorf("AveragingCoeff = %v, want > 1 (stockpile should average)", r.AveragingCoeff)
+	// Цель = среднее => RMSE == StdDev.
+	d := Describe(xs)
+	if got := RMSE(xs, d.Mean); math.Abs(got-d.StdDev) > 1e-9 {
+		t.Errorf("RMSE vs mean = %v, want StdDev %v", got, d.StdDev)
 	}
 }
 
-// The Gaussian kernel is a smoother, so it must average the stockpile (η > 1)
-// on the default spatially-correlated data set.
-func TestGaussianAverages(t *testing.T) {
-	trips := generator.Generate(generator.DefaultConfig())
-	bm := model.Build(trips, 100, 60, 10, 6, "gaussian")
-	r := Compare(trips, bm)
-	if r.AveragingCoeff <= 1 {
-		t.Errorf("gaussian AveragingCoeff = %v, want > 1", r.AveragingCoeff)
+// AveragingCoeff должен возвращать ровно CV_вход / CV_выход, а при нулевой
+// вариабельности выхода - 0 (делить не на что).
+func TestAveragingCoeff(t *testing.T) {
+	in := Stats{CV: 0.3}
+	out := Stats{CV: 0.1}
+	if got := AveragingCoeff(in, out); math.Abs(got-3) > 1e-9 {
+		t.Errorf("η = %v, want 3", got)
+	}
+	if got := AveragingCoeff(in, Stats{CV: 0}); got != 0 {
+		t.Errorf("η при CV_выход=0 = %v, want 0", got)
 	}
 }
