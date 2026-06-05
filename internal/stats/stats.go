@@ -1,107 +1,56 @@
+// Пакет stats считает метрики вариабельности, по которым оценивается склад:
+// коэффициент вариации потока, коэффициент усреднения η = CV_вход / CV_выход и
+// отклонение потока от планового (целевого) содержания.
+//
+// Всё работает с обобщённым []Sample (содержание + масса), поэтому один и тот
+// же код измеряет и входной поток (рейсы самосвалов), и выходной поток
+// (срезы отбора).
 package stats
 
-import (
-	"math"
+import "math"
 
-	"github.com/user/stockpile-sim/internal/generator"
-	"github.com/user/stockpile-sim/internal/model"
-)
+// Sample - одна несущая содержание порция руды с массой.
+type Sample struct {
+	Grade  float64
+	Weight float64
+}
 
-// TripStats holds statistics over raw trip data (before stockpile)
-type TripStats struct {
+// Stats - взвешенные по массе описательные статистики потока.
+type Stats struct {
+	N      int
 	Mean   float64
 	StdDev float64
-	CV     float64 // coefficient of variation
+	CV     float64 // коэффициент вариации = StdDev / Mean
 	Min    float64
 	Max    float64
 }
 
-// ModelStats holds statistics over block model (after stockpile)
-type ModelStats struct {
-	Mean   float64
-	StdDev float64
-	CV     float64
-	Min    float64
-	Max    float64
-}
-
-// Result holds the comparison; AveragingCoeff is the key metric: CV_input / CV_output.
-// Higher = better averaging performance.
-type Result struct {
-	Input          TripStats
-	Output         ModelStats
-	AveragingCoeff float64 // η = CV_in / CV_out
-	Method         string
-}
-
-func AnalyzeTrips(trips []generator.Trip) TripStats {
-	var sum, sumW float64
-	for _, t := range trips {
-		sum += t.AuGrade * t.Weight
-		sumW += t.Weight
-	}
-	mean := sum / sumW
-
-	var variance float64
-	for _, t := range trips {
-		d := t.AuGrade - mean
-		variance += t.Weight * d * d
-	}
-	variance /= sumW
-	std := math.Sqrt(variance)
-
-	min, max := trips[0].AuGrade, trips[0].AuGrade
-	for _, t := range trips {
-		if t.AuGrade < min {
-			min = t.AuGrade
-		}
-		if t.AuGrade > max {
-			max = t.AuGrade
-		}
+// Describe считает взвешенные по массе статистики потока.
+func Describe(xs []Sample) Stats {
+	if len(xs) == 0 {
+		return Stats{}
 	}
 
-	cv := 0.0
-	if mean > 0 {
-		cv = std / mean
-	}
-	return TripStats{Mean: mean, StdDev: std, CV: cv, Min: min, Max: max}
-}
-
-func AnalyzeModel(bm model.BlockModel) ModelStats {
 	var sumWG, sumW float64
-	minG, maxG := math.MaxFloat64, -math.MaxFloat64
-
-	for j := 0; j < bm.NY; j++ {
-		for i := 0; i < bm.NX; i++ {
-			c := bm.Cells[j][i]
-			if c.Weight <= 0 {
-				continue
-			}
-			sumWG += c.AuGrade * c.Weight
-			sumW += c.Weight
-			if c.AuGrade < minG {
-				minG = c.AuGrade
-			}
-			if c.AuGrade > maxG {
-				maxG = c.AuGrade
-			}
-		}
+	for _, s := range xs {
+		sumWG += s.Grade * s.Weight
+		sumW += s.Weight
 	}
-
 	if sumW == 0 {
-		return ModelStats{}
+		return Stats{N: len(xs)}
 	}
 	mean := sumWG / sumW
 
 	var variance float64
-	for j := 0; j < bm.NY; j++ {
-		for i := 0; i < bm.NX; i++ {
-			c := bm.Cells[j][i]
-			if c.Weight <= 0 {
-				continue
-			}
-			d := c.AuGrade - mean
-			variance += c.Weight * d * d
+	min, max := xs[0].Grade, xs[0].Grade
+	for _, s := range xs {
+		d := s.Grade - mean
+		variance += s.Weight * d * d
+		if s.Grade < min {
+			min = s.Grade
+		}
+		if s.Grade > max {
+			max = s.Grade
 		}
 	}
 	variance /= sumW
@@ -111,21 +60,42 @@ func AnalyzeModel(bm model.BlockModel) ModelStats {
 	if mean > 0 {
 		cv = std / mean
 	}
-	return ModelStats{Mean: mean, StdDev: std, CV: cv, Min: minG, Max: maxG}
+	return Stats{N: len(xs), Mean: mean, StdDev: std, CV: cv, Min: min, Max: max}
 }
 
-func Compare(trips []generator.Trip, bm model.BlockModel) Result {
-	in := AnalyzeTrips(trips)
-	out := AnalyzeModel(bm)
+// AveragingCoeff возвращает η = CV_вход / CV_выход. η > 1 означает, что склад
+// снизил относительную вариабельность; η <= 1 - что не снизил. Возвращает 0,
+// если на выходе нет вариабельности, относительно которой можно мерить.
+func AveragingCoeff(in, out Stats) float64 {
+	if out.CV == 0 {
+		return 0
+	}
+	return in.CV / out.CV
+}
 
-	eta := 0.0
-	if out.CV > 0 {
-		eta = in.CV / out.CV
+// RMSE возвращает взвешенное по массе среднеквадратичное отклонение потока от
+// целевого содержания (того постоянного значения, которое хотела бы получать
+// фабрика). Для входного потока с целью, равной его собственному среднему, это
+// равно StdDev; для выходного потока оно показывает, на сколько г/т отбираемый
+// материал уходит от плана.
+func RMSE(xs []Sample, target float64) float64 {
+	var num, sumW float64
+	for _, s := range xs {
+		d := s.Grade - target
+		num += s.Weight * d * d
+		sumW += s.Weight
 	}
-	return Result{
-		Input:          in,
-		Output:         out,
-		AveragingCoeff: eta,
-		Method:         bm.Method,
+	if sumW == 0 {
+		return 0
 	}
+	return math.Sqrt(num / sumW)
+}
+
+// TotalWeight суммирует массу потока.
+func TotalWeight(xs []Sample) float64 {
+	var w float64
+	for _, s := range xs {
+		w += s.Weight
+	}
+	return w
 }

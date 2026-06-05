@@ -5,31 +5,29 @@ import (
 	"math/rand"
 )
 
-// Trip represents a single dump truck unloading event
+// Trip - один рейс самосвала, выгруженный на склад, во временном порядке
+// поступления. Seq - позиция рейса на временной оси потока: это ось, вдоль
+// которой карьер отрабатывает разную руду, поэтому именно она несёт ту
+// вариабельность, которую склад призван сгладить.
 type Trip struct {
 	ID      int
-	X       float64 // unload position on stockpile (meters)
-	Y       float64
-	AuGrade float64 // gold grade g/t
-	Weight  float64 // tonnes
+	Seq     int     // порядок поступления (с нуля) - «временная» ось потока
+	AuGrade float64 // содержание золота, г/т
+	Weight  float64 // масса рейса, т
 }
 
-// Config controls the synthetic data generation
+// Config задаёт параметры генерации синтетического потока.
 type Config struct {
 	NumTrips    int
-	FieldW      float64 // stockpile width (m)
-	FieldH      float64 // stockpile height (m)
-	MeanGrade   float64 // mean Au grade g/t
-	GradeStdDev float64
-	MeanWeight  float64 // mean truck payload tonnes
+	MeanGrade   float64 // среднее содержание Au, г/т
+	GradeStdDev float64 // масштаб кратковременного (от рейса к рейсу) шума содержания
+	MeanWeight  float64 // средняя масса рейса, т
 	Seed        int64
 }
 
 func DefaultConfig() Config {
 	return Config{
-		NumTrips:    200,
-		FieldW:      100,
-		FieldH:      60,
+		NumTrips:    400,
 		MeanGrade:   3.5,
 		GradeStdDev: 1.8,
 		MeanWeight:  90,
@@ -37,39 +35,24 @@ func DefaultConfig() Config {
 	}
 }
 
-// Generate produces synthetic truck trips with spatially correlated grades
-// (simulates mining different ore zones loaded onto the stockpile)
+// Generate формирует поток рейсов во временном порядке. Содержание медленно
+// дрейфует по мере того, как карьер отрабатывает три рудные зоны за время
+// формирования штабеля (богатую, затем бедную, затем среднюю), а поверх дрейфа
+// накладывается шум от рейса к рейсу. Именно этот дрейф вместе с шумом и есть
+// входная вариабельность, которую гасит склад.
 func Generate(cfg Config) []Trip {
 	r := rand.New(rand.NewSource(cfg.Seed))
 
-	// Define 3 ore zones with different grades to simulate realistic variability
-	type zone struct{ cx, cy, grade float64 }
-	zones := []zone{
-		{cfg.FieldW * 0.2, cfg.FieldH * 0.3, cfg.MeanGrade + 2.0},
-		{cfg.FieldW * 0.7, cfg.FieldH * 0.6, cfg.MeanGrade - 1.2},
-		{cfg.FieldW * 0.5, cfg.FieldH * 0.2, cfg.MeanGrade + 0.5},
-	}
-
 	trips := make([]Trip, cfg.NumTrips)
 	for i := range trips {
-		x := r.Float64() * cfg.FieldW
-		y := r.Float64() * cfg.FieldH
-
-		// Compute zone influence (inverse distance weighting to nearest zone)
-		var totalW, weightedGrade float64
-		for _, z := range zones {
-			d := math.Sqrt((x-z.cx)*(x-z.cx) + (y-z.cy)*(y-z.cy))
-			if d < 0.1 {
-				d = 0.1
-			}
-			w := 1.0 / (d * d)
-			totalW += w
-			weightedGrade += w * z.grade
+		// t в [0,1): насколько продвинулось формирование штабеля.
+		t := 0.0
+		if cfg.NumTrips > 1 {
+			t = float64(i) / float64(cfg.NumTrips-1)
 		}
-		baseGrade := weightedGrade / totalW
 
-		// Add noise
-		grade := baseGrade + r.NormFloat64()*cfg.GradeStdDev*0.4
+		base := zoneGradeAt(t, cfg.MeanGrade)
+		grade := base + r.NormFloat64()*cfg.GradeStdDev*0.4
 		if grade < 0.1 {
 			grade = 0.1
 		}
@@ -81,11 +64,46 @@ func Generate(cfg Config) []Trip {
 
 		trips[i] = Trip{
 			ID:      i + 1,
-			X:       x,
-			Y:       y,
+			Seq:     i,
 			AuGrade: grade,
 			Weight:  weight,
 		}
 	}
 	return trips
+}
+
+// BaseGrades возвращает систематическую (дрейфовую) составляющую содержания для
+// каждого рейса - то базовое содержание зон, без шума от рейса к рейсу. Шум
+// тогда равен AuGrade - BaseGrades. Это разложение позволяет отдельно оценить,
+// сколько во входе систематического сноса, а сколько случайного шума.
+func BaseGrades(cfg Config) []float64 {
+	base := make([]float64, cfg.NumTrips)
+	for i := range base {
+		t := 0.0
+		if cfg.NumTrips > 1 {
+			t = float64(i) / float64(cfg.NumTrips-1)
+		}
+		base[i] = zoneGradeAt(t, cfg.MeanGrade)
+	}
+	return base
+}
+
+// zoneGradeAt возвращает медленно дрейфующее базовое содержание при прогрессе
+// формирования t в [0,1] по мере прохождения карьером трёх рудных зон по
+// очереди. Соседние зоны сшиваются плавным (косинусным) переходом, поэтому
+// базовое содержание автокоррелировано во времени - близкие рейсы имеют похожее
+// содержание, далёкие нет, - что и делает пространственное смешение на складе
+// осмысленным.
+func zoneGradeAt(t, mean float64) float64 {
+	// Характерные содержания трёх зон в порядке отработки.
+	anchors := []float64{mean + 2.0, mean - 1.2, mean + 0.5}
+
+	x := t * float64(len(anchors)-1)
+	i := int(x)
+	if i >= len(anchors)-1 {
+		return anchors[len(anchors)-1]
+	}
+	f := x - float64(i)
+	s := 0.5 - 0.5*math.Cos(f*math.Pi) // плавный переход 0->1
+	return anchors[i]*(1-s) + anchors[i+1]*s
 }
